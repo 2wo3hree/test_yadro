@@ -1,0 +1,74 @@
+---
+- name: Сборка образа и проверка работы скрипта в контейнере
+  hosts: all
+  gather_facts: true
+
+  vars:
+    image_name: http-check:latest
+    container_name: http-check-run
+    project_src: "{{ playbook_dir }}/.."
+    project_dst: "/tmp/test_yadro"
+
+  tasks:
+    - name: Скопировать исходники проекта на хост
+      ansible.builtin.synchronize:
+        src: "{{ project_src }}/"
+        dest: "{{ project_dst }}/"
+        delete: true
+        rsync_opts:
+          - "--exclude=.git"
+          - "--exclude=.venv"
+          - "--exclude=__pycache__"
+      delegate_to: "{{ inventory_hostname }}"
+      when: inventory_hostname != 'localhost'
+
+    - name: Использовать локальную копию исходников
+      ansible.builtin.set_fact:
+        build_context: "{{ project_src if inventory_hostname == 'localhost' else project_dst }}"
+
+    - name: Удалить старый контейнер, если он есть
+      community.docker.docker_container:
+        name: "{{ container_name }}"
+        state: absent
+
+    - name: Собрать Docker-образ
+      community.docker.docker_image:
+        name: "{{ image_name }}"
+        source: build
+        build:
+          path: "{{ build_context }}"
+          dockerfile: section2/Dockerfile
+          pull: true
+        state: present
+        force_source: true
+
+    - name: Запустить контейнер и дождаться завершения
+      community.docker.docker_container:
+        name: "{{ container_name }}"
+        image: "{{ image_name }}"
+        detach: false
+        auto_remove: false
+        cleanup: false
+      register: container_result
+
+    - name: Проверить, что скрипт завершился с кодом 0
+      ansible.builtin.assert:
+        that:
+          - container_result.container.State.ExitCode == 0
+        fail_msg: >-
+          Контейнер завершился с кодом {{ container_result.container.State.ExitCode }}
+        success_msg: "Скрипт завершился успешно (exit code 0)"
+
+    - name: Получить docker logs через Ansible (stdout + stderr)
+      ansible.builtin.shell: "docker logs {{ container_name }} 2>&1"
+      register: docker_logs
+      changed_when: false
+
+    - name: Вывести логи контейнера
+      ansible.builtin.debug:
+        var: docker_logs.stdout_lines
+
+    - name: Удалить контейнер
+      community.docker.docker_container:
+        name: "{{ container_name }}"
+        state: absent

@@ -1,8 +1,10 @@
-.venv/          # локальное виртуальное окружение Python — внутри контейнера своё
-.git/           # история git, в образе не нужна
-.gitignore      # тоже относится к разработке, не к рантайму
-__pycache__/    # кеш байт-кода Python
-*.pyc           # скомпилированные .pyc файлы
-README.md       # документация — для контейнера не нужна
-Dockerfile      # сам Dockerfile в образ копировать смысла нет
-.dockerignore   # как и этот файл
+.venv/
+.git/
+.gitignore
+__pycache__/
+*.pyc
+README.md
+section2/Dockerfile
+section2/Makefile
+section3/
+.dockerignore

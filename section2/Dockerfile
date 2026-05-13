@@ -13,9 +13,9 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt ./
+COPY section1/requirements.txt ./
 RUN pip3 install --no-cache-dir -r requirements.txt
 
-COPY http_check.py ./
+COPY section1/http_check.py ./
 
 CMD ["python3", "-u", "http_check.py"]

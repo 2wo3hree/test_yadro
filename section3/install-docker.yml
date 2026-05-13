@@ -1,0 +1,146 @@
+---
+- name: Установка Docker на целевом хосте
+  hosts: all
+  become: "{{ ansible_facts['system'] | default('') != 'Darwin' }}"
+  gather_facts: true
+
+  vars:
+    docker_user: "{{ ansible_user_id }}"
+    is_linux: "{{ ansible_facts['system'] == 'Linux' }}"
+
+  tasks:
+    - name: Установка Docker на Debian/Ubuntu
+      when: ansible_facts['os_family'] == 'Debian'
+      block:
+        - name: Установить зависимости apt
+          ansible.builtin.apt:
+            name:
+              - ca-certificates
+              - curl
+              - gnupg
+              - lsb-release
+            state: present
+            update_cache: true
+
+        - name: Создать директорию для ключа Docker
+          ansible.builtin.file:
+            path: /etc/apt/keyrings
+            state: directory
+            mode: "0755"
+
+        - name: Скачать GPG-ключ Docker
+          ansible.builtin.get_url:
+            url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
+            dest: /etc/apt/keyrings/docker.asc
+            mode: "0644"
+            force: false
+
+        - name: Добавить репозиторий Docker
+          ansible.builtin.apt_repository:
+            repo: >-
+              deb [arch={{ ansible_architecture | replace('x86_64','amd64') | replace('aarch64','arm64') }}
+              signed-by=/etc/apt/keyrings/docker.asc]
+              https://download.docker.com/linux/{{ ansible_distribution | lower }}
+              {{ ansible_distribution_release }} stable
+            filename: docker
+            state: present
+
+        - name: Установить пакеты Docker
+          ansible.builtin.apt:
+            name:
+              - docker-ce
+              - docker-ce-cli
+              - containerd.io
+              - docker-buildx-plugin
+              - docker-compose-plugin
+            state: present
+            update_cache: true
+
+    - name: Установка Docker на RHEL-семейство
+      when: ansible_facts['os_family'] == 'RedHat'
+      block:
+        - name: Установить dnf-plugins-core
+          ansible.builtin.package:
+            name: dnf-plugins-core
+            state: present
+
+        - name: Добавить репозиторий Docker
+          ansible.builtin.command:
+            cmd: >-
+              dnf config-manager --add-repo
+              https://download.docker.com/linux/centos/docker-ce.repo
+            creates: /etc/yum.repos.d/docker-ce.repo
+
+        - name: Установить пакеты Docker
+          ansible.builtin.package:
+            name:
+              - docker-ce
+              - docker-ce-cli
+              - containerd.io
+              - docker-buildx-plugin
+              - docker-compose-plugin
+            state: present
+
+    - name: Установка Docker Desktop на macOS
+      when: ansible_facts['system'] == 'Darwin'
+      become: false
+      block:
+        - name: Проверить, не установлен ли Docker.app уже
+          ansible.builtin.stat:
+            path: /Applications/Docker.app
+          register: docker_app
+
+        - name: Проверить наличие Homebrew
+          ansible.builtin.command: brew --version
+          register: brew_check
+          changed_when: false
+          failed_when: brew_check.rc != 0
+          when: not docker_app.stat.exists
+
+        - name: Установить Docker Desktop через Homebrew Cask
+          community.general.homebrew_cask:
+            name: docker
+            state: present
+          when: not docker_app.stat.exists
+
+        - name: Сообщить, что Docker.app уже установлен
+          ansible.builtin.debug:
+            msg: >-
+              Docker.app уже есть в /Applications — установка пропущена.
+              Убедись, что приложение запущено, и переходи к `make ansible-check`.
+          when: docker_app.stat.exists
+
+    - name: Прервать выполнение для неподдерживаемых ОС
+      ansible.builtin.fail:
+        msg: "Неподдерживаемая ОС: {{ ansible_facts['os_family'] }} / {{ ansible_facts['system'] }}"
+      when: ansible_facts['os_family'] not in ['Debian', 'RedHat'] and ansible_facts['system'] != 'Darwin'
+
+    - name: Linux-only post-install шаги
+      when: is_linux
+      block:
+        - name: Убедиться, что группа docker существует
+          ansible.builtin.group:
+            name: docker
+            state: present
+
+        - name: Добавить пользователя в группу docker
+          ansible.builtin.user:
+            name: "{{ docker_user }}"
+            groups: docker
+            append: true
+
+        - name: Запустить и включить службу docker
+          ansible.builtin.systemd:
+            name: docker
+            state: started
+            enabled: true
+
+    - name: Проверить версию Docker
+      ansible.builtin.command: docker --version
+      register: docker_version
+      changed_when: false
+      failed_when: false
+
+    - name: Показать версию Docker
+      ansible.builtin.debug:
+        var: docker_version.stdout
